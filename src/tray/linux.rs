@@ -21,7 +21,6 @@ struct TrayState {
     model_item: gtk::MenuItem,
     model_menu: gtk::Menu,
     language_item: gtk::MenuItem,
-    hotkey_item: gtk::MenuItem,
     logging_item: gtk::MenuItem,
     hotkey_cmd_tx: Option<Sender<HotkeyCmd>>,
     /// To the transcription worker: a model or language change asks it to
@@ -87,20 +86,12 @@ impl Tray {
         model_item.set_submenu(Some(&model_menu));
         menu.append(&model_item);
 
-        // --- Microphone (info label) ---
-        let mic_item = gtk::MenuItem::with_label("Microphone: default");
-        mic_item.set_sensitive(false);
-        menu.append(&mic_item);
-
-        // --- Hotkey ---
-        let hk_code = settings.read().unwrap().hotkey_keycode;
-        let hk_name = hotkey::get_key_name(hk_code);
-        let hotkey_item = gtk::MenuItem::with_label(&format!("Hotkey: {}", hk_name));
-        menu.append(&hotkey_item);
+        // No Microphone or Hotkey rows (TASK-VTT206): the microphone row was
+        // information only, and the hotkey is changed from Settings.
 
         // --- Settings (TASK-VTT051: single consolidated dialog, replacing
-        // hand-editing settings.conf; language/model/hotkey stay also
-        // reachable from their own tray items above, unchanged) ---
+        // hand-editing settings.conf; language and model stay also reachable
+        // from their own tray items above) ---
         let prompt_item = gtk::MenuItem::with_label("Settings...");
         menu.append(&prompt_item);
 
@@ -114,22 +105,22 @@ impl Tray {
 
         menu.append(&gtk::SeparatorMenuItem::new());
 
-        // --- Logging toggle ---
+        // --- Logs submenu ---
+        // Refilled in place by a poll below, not on a show signal: Ayatana
+        // AppIndicator exports the menu over D-Bus and never shows it as a GTK
+        // widget, so a show handler fires once at startup and the menu
+        // freezes at daemon start (TASK-VTT176). Its first rows, the Logging
+        // toggle and a separator (TASK-VTT206), stay put across refills.
+        let logs_item = gtk::MenuItem::with_label("Logs");
+        let logs_menu = gtk::Menu::new();
         let log_enabled = settings.read().unwrap().logging_enabled;
         let logging_item = gtk::MenuItem::with_label(if log_enabled {
             "Logging: On"
         } else {
             "Logging: Off"
         });
-        menu.append(&logging_item);
-
-        // --- Logs submenu ---
-        // Refilled in place by a poll below, not on a show signal: Ayatana
-        // AppIndicator exports the menu over D-Bus and never shows it as a GTK
-        // widget, so a show handler fires once at startup and the menu
-        // freezes at daemon start (TASK-VTT176).
-        let logs_item = gtk::MenuItem::with_label("Logs");
-        let logs_menu = gtk::Menu::new();
+        logs_menu.append(&logging_item);
+        logs_menu.append(&gtk::SeparatorMenuItem::new());
         let shown_logs: RefCell<Vec<LogRow>> = RefCell::new(Vec::new());
         refresh_logs_menu(&logs_menu, &shown_logs);
         logs_item.set_submenu(Some(&logs_menu));
@@ -161,7 +152,6 @@ impl Tray {
             model_item: model_item.clone(),
             model_menu: model_menu.clone(),
             language_item: language_item.clone(),
-            hotkey_item: hotkey_item.clone(),
             logging_item: logging_item.clone(),
             hotkey_cmd_tx: None,
             work_tx: work_tx.clone(),
@@ -230,14 +220,6 @@ impl Tray {
             });
         }
 
-        // Hotkey
-        {
-            let st = state.clone();
-            hotkey_item.connect_activate(move |_| {
-                show_hotkey_dialog(&st);
-            });
-        }
-
         // Settings dialog
         {
             let st = state.clone();
@@ -303,21 +285,6 @@ impl Tray {
         quit_item.connect_activate(|_| {
             super::quit::quit();
         });
-
-        // Microphone label auto-refresh
-        glib::timeout_add_seconds_local(
-            3,
-            clone!(@weak mic_item => @default-return glib::ControlFlow::Break, move || {
-                if let Some(desc) = get_default_mic_description() {
-                    mic_item.set_label(&format!("Microphone: {}", desc));
-                }
-                glib::ControlFlow::Continue
-            }),
-        );
-        // Initial mic label
-        if let Some(desc) = get_default_mic_description() {
-            mic_item.set_label(&format!("Microphone: {}", desc));
-        }
 
         // Logs submenu auto-refresh — picks up a new day's log, a purge, and
         // the Today/Yesterday labels rolling over at midnight.
@@ -510,6 +477,10 @@ fn logs_menu_rows(
     }
 }
 
+/// Rows at the head of the Logs submenu that a refill keeps: the Logging
+/// toggle and the separator under it.
+const LOGS_MENU_FIXED_ROWS: usize = 2;
+
 /// Refill the Logs submenu in place, only when its rows have changed — the
 /// same remove-and-append shape `rebuild_model_menu` uses, which the D-Bus
 /// menu export tracks.
@@ -525,7 +496,7 @@ fn refresh_logs_menu(menu: &gtk::Menu, shown: &RefCell<Vec<LogRow>>) {
         return;
     }
 
-    for child in menu.children() {
+    for child in menu.children().into_iter().skip(LOGS_MENU_FIXED_ROWS) {
         menu.remove(&child);
     }
     for (label, path) in &rows {
@@ -553,43 +524,6 @@ fn open_file(path: &str) {
         .stderr(std::process::Stdio::null())
         .spawn()
         .ok();
-}
-
-// ─── Microphone detection ───────────────────────────────────────
-
-fn get_default_mic_description() -> Option<String> {
-    let output = std::process::Command::new("pactl")
-        .args(["get-default-source"])
-        .output()
-        .ok()?;
-    let source_name = String::from_utf8_lossy(&output.stdout).trim().to_string();
-    if source_name.is_empty() {
-        return None;
-    }
-
-    let output = std::process::Command::new("pactl")
-        .args(["list", "sources"])
-        .output()
-        .ok()?;
-    let list = String::from_utf8_lossy(&output.stdout);
-
-    let mut current_name = String::new();
-    let mut matched = false;
-
-    for line in list.lines() {
-        if line.starts_with("Source #") {
-            current_name.clear();
-            matched = false;
-        } else if let Some(name) = line.trim().strip_prefix("Name: ") {
-            current_name = name.to_string();
-            matched = current_name == source_name;
-        } else if matched {
-            if let Some(desc) = line.trim().strip_prefix("Description: ") {
-                return Some(desc.to_string());
-            }
-        }
-    }
-    None
 }
 
 // ─── Dialogs ────────────────────────────────────────────────────
@@ -1365,7 +1299,6 @@ fn show_hotkey_dialog(state: &Rc<RefCell<TrayState>>) {
 
             let s = st.borrow();
             s.settings.write().unwrap().hotkey_keycode = keycode;
-            s.hotkey_item.set_label(&format!("Hotkey: {}", name));
 
             if let Some(ref tx) = s.hotkey_cmd_tx {
                 tx.send(HotkeyCmd::SetKeycode(keycode)).ok();

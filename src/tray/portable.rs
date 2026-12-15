@@ -35,6 +35,10 @@ pub struct Tray {
 /// cadence the Linux tray uses for its own periodic menu refresh.
 const LOGS_REFRESH_INTERVAL: std::time::Duration = std::time::Duration::from_secs(3);
 
+/// Rows at the head of the Logs submenu that a refill keeps: the Logging
+/// toggle and the separator under it.
+const LOGS_MENU_FIXED_ROWS: usize = 2;
+
 struct MenuIds {
     status: MenuItem,
     quit: MenuItem,
@@ -142,10 +146,9 @@ impl Tray {
         // AC-4). Contents are filled in by refresh_logs_submenu below and
         // refreshed from poll_menu, because muda has no "menu about to open"
         // callback of the kind the GTK side hangs its rebuild on.
+        // Its first rows, the Logging toggle and a separator (TASK-VTT206),
+        // stay put across refills.
         let logs = Submenu::new("Logs", true);
-        menu.append(&logs)?;
-
-        // Logging
         let logging = MenuItem::new(
             if logging_enabled {
                 "Logging: On"
@@ -155,7 +158,9 @@ impl Tray {
             true,
             None,
         );
-        menu.append(&logging)?;
+        logs.append(&logging)?;
+        logs.append(&PredefinedMenuItem::separator())?;
+        menu.append(&logs)?;
 
         // Start at login — Windows only (Linux uses systemd --user, macOS uses a
         // LaunchAgent; TASK-VTT094). Shown only where the toggle persists.
@@ -375,8 +380,8 @@ impl Tray {
         entries: &[(String, std::path::PathBuf)],
         placeholder: Option<&str>,
     ) {
-        while !self.ids.logs.items().is_empty() {
-            self.ids.logs.remove_at(0);
+        while self.ids.logs.items().len() > LOGS_MENU_FIXED_ROWS {
+            self.ids.logs.remove_at(LOGS_MENU_FIXED_ROWS);
         }
         self.ids.log_items.clear();
 
