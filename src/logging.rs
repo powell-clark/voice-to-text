@@ -120,7 +120,14 @@ fn is_daily_log_filename(name: &str) -> bool {
 /// an ISO date, so a reversed lexicographic sort is newest-first.
 /// `Err` carries a human-readable reason for the menu to display.
 pub fn list_log_filenames() -> Result<Vec<String>, String> {
-    let entries = fs::read_dir(get_dir()).map_err(|e| e.to_string())?;
+    list_log_filenames_in(&get_dir())
+}
+
+/// Daily log filenames in `dir`, newest first. Takes the folder as an argument
+/// so tests list their own folder without pointing the process-wide logger at
+/// it, where any test that logs in parallel would add today's file.
+fn list_log_filenames_in(dir: &Path) -> Result<Vec<String>, String> {
+    let entries = fs::read_dir(dir).map_err(|e| e.to_string())?;
     let mut files: Vec<String> = entries
         .flatten()
         .filter_map(|e| {
@@ -249,10 +256,7 @@ mod tests {
         fs::write(root.join("vtt.log"), b"legacy").unwrap();
         fs::write(root.join("settings.conf"), b"unrelated").unwrap();
 
-        // list_log_filenames reads the process-wide log dir, so point it here.
-        init(root);
-
-        let files = list_log_filenames().unwrap();
+        let files = list_log_filenames_in(root).unwrap();
         assert_eq!(
             files,
             vec![
