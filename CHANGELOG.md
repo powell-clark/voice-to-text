@@ -62,12 +62,14 @@ still has the final say. `--file` applies them too.
   dock, and Save and Cancel stay visible however short you make it.
 
 ### Security
-- **Security updates to the libraries the app is built on**, clearing six
-  advisories published since 2.5.2: url 2.5.9 (RUSTSEC-2026-0592),
+- **Security updates to the libraries the app is built on**, clearing nine
+  advisories published since 2.5.2: serde_json 1.0.157 (RUSTSEC-2026-0649,
+  RUSTSEC-2026-0650, RUSTSEC-2026-0659), url 2.5.9 (RUSTSEC-2026-0592),
   quinn-udp 0.5.16 (RUSTSEC-2026-0538), rustls-webpki 0.103.17
   (RUSTSEC-2026-0382), webpki-roots 1.0.12 (RUSTSEC-2026-0381), rustix 1.1.6
   (RUSTSEC-2026-0486) and tokio 1.54.1 (RUSTSEC-2026-0386). clipboard-win
-  moves to 5.4.3 because 5.4.1 was withdrawn.
+  moves to 5.4.3 and pin-project-lite to 0.2.19 because the versions in use
+  were withdrawn.
 - **An unmaintained date library is gone** (chrono, RUSTSEC-2026-0543, no
   fixed release). Dates and times look as they did, now formatted by the app
   from the system clock and time zone. An archive sidecar's `recorded_at`

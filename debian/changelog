@@ -17,7 +17,7 @@ voice-to-text (2.6.0) noble; urgency=medium
     finished writing, with an error, instead of reading it as no audio.
   * Removed: the optional CT2 backend and the Backend row in the tray menu.
     A backend=ct2 setting is ignored and the built-in engine is used.
-  * Security: libraries updated to clear six advisories published since
+  * Security: libraries updated to clear nine advisories published since
     2.5.2, and an unmaintained date library removed.
 
  -- Emmanuel Powell-Clark <emmanuel@powellclark.com>  Tue, 15 Dec 2026 16:30:00 +0000
