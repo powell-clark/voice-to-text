@@ -58,10 +58,16 @@ macOS Homebrew packaging lives in a separate tap repository, not this one.
 Make every Homebrew Formula or Cask change there. A grep of this tree finds no
 Formula or Cask; do not conclude from that that Homebrew is unsupported.
 
-The tap repository is private and renamed, and its revival for the v2 line is
-pending. Do not point users at `brew install` until the revived tap ships. Its
-Cask does not install the current version; a v2 Cask needs the macOS `.app`
-bundle. No release automation updates the tap.
+The tap is a public repository named `homebrew-voice-to-text`, under the same
+GitHub account as this one, so `brew tap <account>/voice-to-text` reaches it.
+It holds one Formula,
+`Formula/voice-to-text.rb`, which builds from a pinned release tag and commit
+on macOS only; Linux installs come from the apt PPA. It holds no Cask; a Cask
+needs the macOS `.app` bundle.
+
+No release automation updates the tap. After each release, re-pin the
+Formula's `tag` and `revision` (the peeled commit of the tag) in the tap
+repository, and confirm its CI passes.
 
 ## Packaging layout
 
