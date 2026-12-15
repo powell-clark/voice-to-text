@@ -10,6 +10,9 @@ voice-to-text (2.6.0) noble; urgency=medium
     Save and Cancel always visible.
   * Fixed: vtt --doctor passes when an old settings file from before 2.0 is
     still under ~/.config. It now names the file in a note.
+  * Changed: a shorter tray menu. The Microphone and Hotkey rows are gone
+    (change the hotkey under Settings), and the Logging switch is at the top
+    of the Logs submenu.
   * Changed: vtt --file now refuses a WAV file that a recorder never
     finished writing, with an error, instead of reading it as no audio.
   * Removed: the optional CT2 backend and the Backend row in the tray menu.
@@ -17,7 +20,7 @@ voice-to-text (2.6.0) noble; urgency=medium
   * Security: libraries updated to clear six advisories published since
     2.5.2, and an unmaintained date library removed.
 
- -- Emmanuel Powell-Clark <emmanuel@powellclark.com>  Sat, 28 Nov 2026 18:42:00 +0000
+ -- Emmanuel Powell-Clark <emmanuel@powellclark.com>  Tue, 15 Dec 2026 16:30:00 +0000
 
 voice-to-text (2.5.2) noble; urgency=medium
 

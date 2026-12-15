@@ -9,7 +9,7 @@ versioning: [SemVer](https://semver.org/spec/v2.0.0.html).
 
 ---
 
-## [2.6.0] — 2026-11-28
+## [2.6.0] — 2026-12-15
 
 ### Added
 - **Spoken prices type as figures.** Say "Total cost ten pounds. Am I
@@ -26,6 +26,10 @@ Both run before your correction list, so a correction you have written
 still has the final say. `--file` applies them too.
 
 ### Changed
+- **A shorter tray menu.** The Microphone row, which only showed the device
+  name, and the Hotkey row are gone; change the hotkey under Settings. The
+  Logging on/off switch now sits at the top of the Logs submenu, on Linux,
+  Windows and macOS alike.
 - **`--file` refuses an unfinished WAV file.** A WAV whose header lengths
   were never written, as a recorder leaves when it stops mid-write, now gets
   an error instead of being read as no audio. A WAV whose data is shorter
