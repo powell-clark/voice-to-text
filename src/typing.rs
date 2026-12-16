@@ -6,6 +6,8 @@ use std::thread;
 use std::time::Duration;
 
 const INITIAL_DELAY_MS: u64 = 75;
+/// Pause between the last typed character and the Enter that sends it.
+const SUBMIT_DELAY_MS: u64 = 50;
 /// Delay between keystrokes passed to xdotool. 12ms matches xdotool's own
 /// default and is reliable across terminals without XKB remapping overhead.
 #[cfg(not(target_os = "windows"))]
@@ -59,6 +61,42 @@ impl Typer {
                 paste_text(&mut enigo, &fallback_chars);
             }
             crate::vtt_log!("Typing completed via enigo ({} chars)", typed);
+        }
+    }
+}
+
+impl Typer {
+    /// Press a plain Enter once, to send what was just typed. Used after a
+    /// dictation when "Press Enter after typing" is on.
+    pub fn press_enter(&self) {
+        // Let the terminal or chat box take in the last typed characters
+        // before the Enter, so it never lands ahead of them.
+        thread::sleep(Duration::from_millis(SUBMIT_DELAY_MS));
+
+        #[cfg(not(target_os = "windows"))]
+        {
+            match Command::new("xdotool")
+                .args(["key", "--clearmodifiers", "Return"])
+                .status()
+            {
+                Ok(s) if s.success() => {
+                    crate::vtt_log!("Pressed Enter via xdotool");
+                    return;
+                }
+                Ok(s) => crate::vtt_log!("xdotool Enter exited with: {}", s),
+                Err(e) => crate::vtt_log!("xdotool Enter unavailable: {}", e),
+            }
+        }
+
+        match Enigo::new(&EnigoSettings::default()) {
+            Ok(mut enigo) => {
+                if let Err(e) = enigo.key(Key::Return, Direction::Click) {
+                    crate::vtt_log!("enigo Enter failed: {:?}", e);
+                } else {
+                    crate::vtt_log!("Pressed Enter via enigo");
+                }
+            }
+            Err(e) => crate::vtt_log!("Failed to create Enigo instance: {:?}", e),
         }
     }
 }

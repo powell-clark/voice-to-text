@@ -640,6 +640,7 @@ struct SettingsForm {
     corrections_text: String,
     append_newline: bool,
     shift_return: bool,
+    submit_after_typing: bool,
     archive_recordings: bool,
     denoise: bool,
 }
@@ -672,6 +673,7 @@ impl SettingsForm {
             corrections_text: corrections::format_pairs(&settings.corrections),
             append_newline: settings.append_newline,
             shift_return: settings.newline_type == NewlineType::ShiftReturn,
+            submit_after_typing: settings.submit_after_typing,
             archive_recordings: settings.archive_recordings,
             denoise: settings.denoise,
         }
@@ -703,6 +705,7 @@ impl SettingsForm {
         } else {
             NewlineType::PlainReturn
         };
+        settings.submit_after_typing = self.submit_after_typing;
         settings.archive_recordings = self.archive_recordings;
         settings.denoise = self.denoise;
     }
@@ -717,6 +720,7 @@ impl SettingsForm {
         self.corrections_text = shipped.corrections_text;
         self.append_newline = shipped.append_newline;
         self.shift_return = shipped.shift_return;
+        self.submit_after_typing = shipped.submit_after_typing;
         self.archive_recordings = shipped.archive_recordings;
         self.denoise = shipped.denoise;
     }
@@ -738,6 +742,7 @@ struct SettingsDialog {
     newline_toggle: gtk::CheckButton,
     plain_radio: gtk::RadioButton,
     shift_radio: gtk::RadioButton,
+    submit_toggle: gtk::CheckButton,
     archive_toggle: gtk::CheckButton,
     denoise_toggle: gtk::CheckButton,
     reset_btn: gtk::Button,
@@ -756,6 +761,7 @@ impl SettingsDialog {
             corrections_text,
             append_newline,
             shift_return,
+            submit_after_typing,
             archive_recordings,
             denoise,
         } = form;
@@ -779,6 +785,7 @@ impl SettingsDialog {
         } else {
             self.plain_radio.set_active(true);
         }
+        self.submit_toggle.set_active(*submit_after_typing);
         self.archive_toggle.set_active(*archive_recordings);
         self.denoise_toggle.set_active(*denoise);
     }
@@ -797,6 +804,7 @@ impl SettingsDialog {
             corrections_text: buffer_text(&self.corrections_buffer),
             append_newline: self.newline_toggle.is_active(),
             shift_return: self.shift_radio.is_active(),
+            submit_after_typing: self.submit_toggle.is_active(),
             archive_recordings: self.archive_toggle.is_active(),
             denoise: self.denoise_toggle.is_active(),
         }
@@ -980,6 +988,14 @@ fn build_settings_dialog(
         "Shift+Return (safer, won't send messages)",
     );
     output.pack_start(&shift_radio, false, false, 0);
+    section_heading(&output, "<b>Sending:</b>", true);
+    let submit_toggle = gtk::CheckButton::with_label("Press Enter after typing");
+    output.pack_start(&submit_toggle, false, false, 0);
+    section_note(
+        &output,
+        "Sends each dictation, so you can talk to a chat or a terminal prompt such as \
+         Claude Code without touching the keyboard. The newline above is skipped while on.",
+    );
 
     // ── Audio and privacy: archive, rumble filter ──
     // Both were settings-file only before, and the file most people would
@@ -1034,6 +1050,7 @@ fn build_settings_dialog(
         newline_toggle,
         plain_radio,
         shift_radio,
+        submit_toggle,
         archive_toggle,
         denoise_toggle,
         reset_btn,
@@ -1569,6 +1586,7 @@ mod tests {
         ];
         s.append_newline = false;
         s.newline_type = NewlineType::PlainReturn;
+        s.submit_after_typing = true;
         s.archive_recordings = true;
         s.denoise = true;
         // Not shown in the dialog; Save must leave them as they are.
@@ -1601,6 +1619,7 @@ mod tests {
         assert_eq!(loaded.corrections, original.corrections);
         assert_eq!(loaded.append_newline, original.append_newline);
         assert_eq!(loaded.newline_type, original.newline_type);
+        assert_eq!(loaded.submit_after_typing, original.submit_after_typing);
         assert_eq!(loaded.archive_recordings, original.archive_recordings);
         assert_eq!(loaded.denoise, original.denoise);
         // And the loaded file shows the same form the user saved.
@@ -1693,6 +1712,7 @@ mod tests {
         assert_eq!(form.corrections_text, "");
         assert!(form.append_newline);
         assert!(form.shift_return);
+        assert!(!form.submit_after_typing, "Reset turns sending off");
         assert!(
             !form.archive_recordings,
             "Reset must not leave archiving on"

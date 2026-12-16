@@ -9,6 +9,19 @@ versioning: [SemVer](https://semver.org/spec/v2.0.0.html).
 
 ---
 
+## [Unreleased]
+
+### Added
+- **Talk to a terminal or chat without touching the keyboard.** Turn on
+  **Press Enter after typing** (Settings → Output, or `submit=1` in
+  settings.conf) and each dictation is sent as soon as it is typed: hold
+  Scroll Lock, speak to Claude Code in the VS Code terminal, let go, and it
+  goes. Off by default.
+- **Starting to speak silences the read-aloud app.** When the
+  read-aloud tray app (the one that reads selected text with F9) is installed, pressing the record key stops anything it is reading, so the
+  microphone never records a spoken reply. With its `claude-speak` hooks,
+  that makes a spoken conversation with Claude Code.
+
 ## [2.6.0] — 2026-12-15
 
 ### Added

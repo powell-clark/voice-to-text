@@ -67,6 +67,12 @@ pub struct Settings {
     pub append_newline: bool,
     /// Plain vs Shift-qualified return. See `NewlineType`.
     pub newline_type: NewlineType,
+    /// Press Enter once after typing each dictation, so a chat box or a
+    /// terminal prompt (Claude Code, for one) sends it with no keypress.
+    /// Off by default; `submit=1` turns it on. While on, the newline between
+    /// transcriptions is skipped, since it would start the next prompt with
+    /// an empty line.
+    pub submit_after_typing: bool,
     /// If false, `vtt_log!` becomes a no-op (daily log file is not written
     /// or created). Set via the tray menu, persisted to settings.conf.
     pub logging_enabled: bool,
@@ -116,6 +122,7 @@ impl Default for Settings {
             hotkey_keycode: 0, // 0 = use default Scroll Lock
             append_newline: true,
             newline_type: NewlineType::ShiftReturn,
+            submit_after_typing: false,
             logging_enabled: true,
             autostart_initialized: false,
             denoise: false,
@@ -181,6 +188,7 @@ impl Settings {
                             NewlineType::ShiftReturn
                         };
                     }
+                    "submit" => settings.submit_after_typing = value == "1",
                     "autostart_init" => settings.autostart_initialized = value == "1",
                     "denoise" => settings.denoise = value == "1",
                     "archive" => settings.archive_recordings = value == "1",
@@ -243,6 +251,13 @@ impl Settings {
             if self.append_newline { 1 } else { 0 }
         ));
         out.push_str(&format!("newline_type={}\n", self.newline_type as i32));
+        out.push_str(
+            "# submit=1 presses Enter after each dictation, sending it in a chat or terminal.\n",
+        );
+        out.push_str(&format!(
+            "submit={}\n",
+            if self.submit_after_typing { 1 } else { 0 }
+        ));
         out.push_str(&format!(
             "autostart_init={}\n",
             if self.autostart_initialized { 1 } else { 0 }
@@ -371,6 +386,8 @@ mod tests {
             hotkey_keycode: 78,
             append_newline: false,
             newline_type: NewlineType::PlainReturn,
+            // Defaults off, so on is the value a round-trip has to prove.
+            submit_after_typing: true,
             logging_enabled: false,
             autostart_initialized: true,
             denoise: false,
@@ -399,6 +416,10 @@ mod tests {
         assert_eq!(loaded.hotkey_keycode, original.hotkey_keycode);
         assert_eq!(loaded.append_newline, original.append_newline);
         assert_eq!(loaded.newline_type, original.newline_type);
+        assert_eq!(
+            loaded.submit_after_typing, original.submit_after_typing,
+            "submit defaults off, so a saved 1 must survive"
+        );
         assert_eq!(
             loaded.autostart_initialized, original.autostart_initialized,
             "autostart_init marker must survive a save/load round-trip"
@@ -648,6 +669,33 @@ mod tests {
         let older = Settings::load(dir.path());
         assert!(older.money_figures);
         assert!(older.accents);
+    }
+
+    #[test]
+    fn submit_is_off_unless_the_file_says_submit_1() {
+        let dir = tempdir().unwrap();
+        assert!(!Settings::load(dir.path()).submit_after_typing);
+
+        std::fs::write(dir.path().join("settings.conf"), "model=small\n").unwrap();
+        assert!(!Settings::load(dir.path()).submit_after_typing);
+
+        std::fs::write(dir.path().join("settings.conf"), "submit=1\n").unwrap();
+        assert!(Settings::load(dir.path()).submit_after_typing);
+
+        let s = Settings {
+            data_dir: dir.path().to_path_buf(),
+            ..Settings::default()
+        };
+        s.save().unwrap();
+        let content = std::fs::read_to_string(dir.path().join("settings.conf")).unwrap();
+        assert!(
+            content.contains("submit=0"),
+            "a default save writes submit=0"
+        );
+        assert!(
+            content.contains("# submit=1"),
+            "settings.conf says how to turn it on"
+        );
     }
 
     #[test]

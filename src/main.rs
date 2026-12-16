@@ -20,6 +20,7 @@ mod hotkey;
 mod logging;
 mod models;
 mod parakeet;
+mod read_aloud;
 mod segment;
 mod settings;
 mod textformat;
@@ -379,6 +380,9 @@ fn main() -> anyhow::Result<()> {
                 }
 
                 vtt_log!("Key pressed - starting recording");
+                // Cut off anything being read aloud before the mic opens, so
+                // talking over a spoken reply never records it.
+                read_aloud::stop_speaking();
                 *hk_recording_start.lock().unwrap() = Instant::now();
                 hk_ui_tx
                     .send(tray::UiMessage::SetStatus("Recording...".into()))
@@ -736,17 +740,27 @@ fn transcription_worker(rx: mpsc::Receiver<WorkItem>, ctx: WorkerCtx) {
     // single recording has always been typed: the voice prefix once, and a
     // newline first when the user asked for one between dictations.
     let deliver = |text: &str| {
-        let (prefix, append_newline, newline_type) = {
+        let (prefix, append_newline, newline_type, submit) = {
             let s = settings.read().unwrap();
-            (s.voice_prefix.clone(), s.append_newline, s.newline_type)
+            (
+                s.voice_prefix.clone(),
+                s.append_newline,
+                s.newline_type,
+                s.submit_after_typing,
+            )
         };
         let final_text = compose_final_text(&prefix, text);
         *last_transcription.lock().unwrap() = Some(final_text.clone());
         typing_active.store(true, Ordering::SeqCst);
-        if append_newline && typing_has_output.load(Ordering::Relaxed) {
+        // Each sent dictation starts a fresh prompt, so a newline before it
+        // would only add an empty first line.
+        if append_newline && !submit && typing_has_output.load(Ordering::Relaxed) {
             typer.type_text("\n", newline_type);
         }
         typer.type_text(&final_text, newline_type);
+        if submit {
+            typer.press_enter();
+        }
         typing_active.store(false, Ordering::SeqCst);
         typing_has_output.store(true, Ordering::Relaxed);
     };

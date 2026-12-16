@@ -97,6 +97,7 @@ Click the tray icon to adjust:
 | **Language** | English-only / Multilingual | English-only |
 | **Hotkey** | Customisable recording key | Scroll Lock |
 | **Initial prompt** | Free text (≤240 chars) to prime custom vocab | (empty) |
+| **Press Enter after typing** | On / Off — sends each dictation, for chat boxes and terminal prompts such as Claude Code | Off |
 | **Logging** | On / Off (daily log files) | On |
 
 | Model | Size | Speed | Use case |
