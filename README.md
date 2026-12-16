@@ -87,6 +87,27 @@ Right-click the tray icon to pick a model, switch language, toggle logging, or
 
 ---
 
+## Talking to Claude Code
+
+Turn on **Press Enter after typing**, and optionally **Hands-free**, then
+install `claude-speak`, which ships with the read-aloud tray app, to hear
+replies. You speak, Claude Code gets the prompt, and its answer is read back.
+Starting to speak cuts off whatever is being read.
+
+Hands-free with speakers: the microphone hears Claude's voice. Voice-to-text
+only cuts in for speech clearly louder than the speakers, but an
+echo-cancelled input is much more reliable. On Ubuntu with PipeWire:
+
+```bash
+pactl load-module module-echo-cancel aec_method=webrtc source_name=echo_cancel_source sink_name=echo_cancel_sink
+pactl set-default-source echo_cancel_source
+pactl set-default-sink echo_cancel_sink
+```
+
+Check the pause length on your own speech with `vtt --turns recording.wav`.
+
+---
+
 ## Configuration
 
 Click the tray icon to adjust:
@@ -98,6 +119,8 @@ Click the tray icon to adjust:
 | **Hotkey** | Customisable recording key | Scroll Lock |
 | **Initial prompt** | Free text (≤240 chars) to prime custom vocab | (empty) |
 | **Press Enter after typing** | On / Off — sends each dictation, for chat boxes and terminal prompts such as Claude Code | Off |
+| **Hands-free** | On / Off — listen all the time, type when you pause; the hotkey still works | Off |
+| **Turn pause** | `turn_pause_ms` in settings.conf, 300–5000 ms of silence that ends a hands-free turn | 900 |
 | **Logging** | On / Off (daily log files) | On |
 
 | Model | Size | Speed | Use case |

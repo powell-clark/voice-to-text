@@ -26,6 +26,7 @@ mod settings;
 mod textformat;
 mod transcribe;
 mod tray;
+mod turn;
 mod typing;
 mod update_check;
 mod whisper;
@@ -103,11 +104,19 @@ fn main() -> anyhow::Result<()> {
         .iter()
         .position(|a| a == "--file" || a == "-f")
         .and_then(|i| args.get(i + 1).cloned());
+    // Evaluation: `--turns <PATH>` runs the hands-free turn detector over a
+    // recording and prints where each turn starts and ends, so pause length
+    // and false starts can be checked on real speech without a microphone.
+    let wants_turns = args.iter().any(|a| a == "--turns");
+    let turns_path = args
+        .iter()
+        .position(|a| a == "--turns")
+        .and_then(|i| args.get(i + 1).cloned());
     // On Windows the binary is windowed (no console of its own), so re-attach to
     // the launching terminal before printing CLI output — otherwise --version /
     // --help / --file would silently produce nothing when run from a shell.
     #[cfg(target_os = "windows")]
-    if wants_version || wants_help || wants_file || wants_doctor {
+    if wants_version || wants_help || wants_file || wants_doctor || wants_turns {
         attach_parent_console();
     }
     if wants_version {
@@ -125,6 +134,8 @@ fn main() -> anyhow::Result<()> {
              -f, --file <PATH>  Transcribe a WAV, MP3, M4A, AAC or FLAC file, at any\n                     \
              sample rate, to stdout and exit\n  \
                  --doctor       Check the running app matches the installed one\n  \
+                 --turns <PATH> Print where hands-free mode would start and end\n                 \
+             each turn in a recording, and exit\n  \
                  --foreground   Run in this terminal even when the vtt service is\n                 \
              installed and stopped (Linux)\n\n\
              With no options, launches the tray icon. Hold the configured\n\
@@ -141,6 +152,9 @@ fn main() -> anyhow::Result<()> {
     }
     if wants_file {
         return run_file_mode(file_path.as_deref());
+    }
+    if wants_turns {
+        return run_turns_mode(turns_path.as_deref());
     }
 
     // The app-grid launcher runs /usr/bin/vtt outside systemd, so after a
@@ -431,6 +445,24 @@ fn main() -> anyhow::Result<()> {
         }
     })?;
 
+    // Hands-free listener: opens and closes recordings from the microphone
+    // alone while `hands_free` is on, through the same gate, recording and
+    // finishing path as the hotkey, so the two work side by side.
+    let hands_free = HandsFree {
+        settings: settings.clone(),
+        gate: gate.clone(),
+        audio: audio.clone(),
+        recording_start: recording_start.clone(),
+        typing_active: typing_active.clone(),
+        work_tx: work_tx.clone(),
+        ui_tx: ui_tx.clone(),
+        handoff: handoff.clone(),
+        running: running.clone(),
+    };
+    thread::Builder::new()
+        .name("hands-free".into())
+        .spawn(move || run_hands_free(hands_free))?;
+
     // Segment tick and watchdog, once a second. While the key is held, the
     // capture is cut into segments that are transcribed in the background and
     // typed together on release (TASK-VTT195). A KeyRelease lost anywhere
@@ -547,6 +579,219 @@ fn main() -> anyhow::Result<()> {
 
     vtt_log!("Shutdown complete");
     Ok(())
+}
+
+// ─── Hands-free listener ────────────────────────────────────────
+
+/// `vtt --turns <PATH>`: the turn detector over a recording, as hands-free
+/// would run it with the saved pause length, one line per turn.
+fn run_turns_mode(path: Option<&str>) -> anyhow::Result<()> {
+    let path = path.ok_or_else(|| anyhow::anyhow!("--turns needs a file: vtt --turns <PATH>"))?;
+    let samples = whisper::decode_audio_to_samples(std::path::Path::new(path))?;
+    let rate = whisper::WHISPER_INPUT_RATE;
+    let data_dir = dirs::data_local_dir()
+        .unwrap_or_else(|| PathBuf::from("."))
+        .join("voice-to-text");
+    let pause_ms = settings::Settings::load(&data_dir).turn_pause_ms;
+    let report = turns_report(&samples, rate, pause_ms);
+    print!("{report}");
+    Ok(())
+}
+
+/// One line per turn — start and end in seconds and its length — then a
+/// count. Fed in 10 ms pieces, as the live capture delivers them.
+fn turns_report(samples: &[f32], rate: u32, pause_ms: u32) -> String {
+    let mut detector = turn::TurnDetector::new(
+        rate,
+        turn::Timing {
+            end_ms: pause_ms,
+            ..turn::Timing::default()
+        },
+    );
+    let piece = (rate as usize / 100).max(1);
+    let mut out = format!("pause {pause_ms} ms\n");
+    let mut start: Option<f64> = None;
+    let mut turns = 0;
+    for (i, chunk) in samples.chunks(piece).enumerate() {
+        let at = ((i + 1) * piece).min(samples.len()) as f64 / rate as f64;
+        for event in detector.push(chunk, false) {
+            match event {
+                turn::Event::Start => start = Some(at),
+                turn::Event::End => {
+                    if let Some(from) = start.take() {
+                        turns += 1;
+                        out.push_str(&format!(
+                            "turn {turns}: {from:.2}s to {at:.2}s ({:.2}s)\n",
+                            at - from
+                        ));
+                    }
+                }
+            }
+        }
+    }
+    if let Some(from) = start {
+        turns += 1;
+        let end = samples.len() as f64 / rate as f64;
+        out.push_str(&format!(
+            "turn {turns}: {from:.2}s to {end:.2}s (still open at the end)\n"
+        ));
+    }
+    out.push_str(&format!("{turns} turn(s)\n"));
+    out
+}
+
+/// Audio kept from before a turn is recognised, so its first syllable, heard
+/// during the onset, reaches the transcript.
+const PREROLL_MS: usize = 400;
+
+/// The handles the hands-free listener shares with the hotkey path.
+struct HandsFree {
+    settings: Arc<RwLock<settings::Settings>>,
+    gate: Arc<Mutex<hotkey::PushToTalk>>,
+    audio: Arc<audio::Audio>,
+    recording_start: Arc<Mutex<Instant>>,
+    typing_active: Arc<AtomicBool>,
+    work_tx: mpsc::Sender<WorkItem>,
+    ui_tx: tray::UiSender,
+    handoff: Arc<Mutex<()>>,
+    running: Arc<AtomicBool>,
+}
+
+/// Listen while `hands_free` is on: a turn detected by `turn::TurnDetector`
+/// presses the gate as the hotkey would, and the end of the turn releases
+/// it. A turn the hotkey already holds is left to the hotkey.
+fn run_hands_free(hf: HandsFree) {
+    let (tx, rx) = mpsc::sync_channel::<Vec<f32>>(512);
+    let home = dirs::home_dir();
+    let mut on = false;
+    let mut detector: Option<turn::TurnDetector> = None;
+    let mut preroll: std::collections::VecDeque<f32> = std::collections::VecDeque::new();
+    let mut owned = false;
+    let mut busy = false;
+    let mut busy_checked = Instant::now();
+    let mut pause_in_use = 0;
+
+    while hf.running.load(Ordering::Relaxed) {
+        let (want, pause_ms) = {
+            let s = hf.settings.read().unwrap();
+            (s.hands_free, s.turn_pause_ms)
+        };
+        if want != on {
+            on = want;
+            detector = None;
+            preroll.clear();
+            if on {
+                audio::set_listener(Some(tx.clone()));
+                vtt_log!("Hands-free on (turn ends after {} ms of silence)", pause_ms);
+                hf.ui_tx
+                    .send(tray::UiMessage::SetStatus("Hands-free: listening".into()))
+                    .ok();
+            } else {
+                audio::set_listener(None);
+                if owned {
+                    owned = false;
+                    let held_for = hf.recording_start.lock().unwrap().elapsed();
+                    if hf.gate.lock().unwrap().release(held_for) == hotkey::Action::Stop {
+                        finish_recording(&hf.audio, &hf.work_tx, &hf.ui_tx, &hf.handoff);
+                    }
+                }
+                while rx.try_recv().is_ok() {}
+                vtt_log!("Hands-free off");
+                hf.ui_tx
+                    .send(tray::UiMessage::SetStatus("Ready".into()))
+                    .ok();
+            }
+        }
+
+        if pause_ms != pause_in_use && !owned {
+            // A new pause length from the tray takes effect between turns.
+            pause_in_use = pause_ms;
+            detector = None;
+        }
+
+        let chunk = match rx.recv_timeout(Duration::from_millis(200)) {
+            Ok(chunk) => chunk,
+            Err(mpsc::RecvTimeoutError::Timeout) => continue,
+            Err(mpsc::RecvTimeoutError::Disconnected) => break,
+        };
+        if !on {
+            continue;
+        }
+
+        let rate = hf.audio.capture_rate();
+        let detector = detector.get_or_insert_with(|| {
+            turn::TurnDetector::new(
+                rate,
+                turn::Timing {
+                    end_ms: pause_ms,
+                    ..turn::Timing::default()
+                },
+            )
+        });
+        if busy_checked.elapsed() >= Duration::from_millis(100) {
+            busy = home.as_deref().is_some_and(read_aloud::is_speaking);
+            busy_checked = Instant::now();
+        }
+
+        preroll.extend(chunk.iter().copied());
+        let keep = rate as usize * PREROLL_MS / 1000;
+        if preroll.len() > keep {
+            preroll.drain(..preroll.len() - keep);
+        }
+
+        for event in detector.push(&chunk, busy) {
+            match event {
+                turn::Event::Start => {
+                    if hf.gate.lock().unwrap().press() == hotkey::Action::Ignore {
+                        // The hotkey holds this one.
+                        continue;
+                    }
+                    owned = true;
+                    vtt_log!(
+                        "Hands-free: speech started{}",
+                        if busy {
+                            " (over the read-aloud app)"
+                        } else {
+                            ""
+                        }
+                    );
+                    read_aloud::stop_speaking();
+                    *hf.recording_start.lock().unwrap() = Instant::now();
+                    hf.ui_tx
+                        .send(tray::UiMessage::SetStatus("Recording...".into()))
+                        .ok();
+                    hf.ui_tx
+                        .send(tray::UiMessage::SetIcon("recording".into()))
+                        .ok();
+                    // As the hotkey does: let the last dictation finish typing
+                    // before this one's audio is taken.
+                    let waited = Instant::now();
+                    while hf.typing_active.load(Ordering::Relaxed)
+                        && waited.elapsed() < Duration::from_secs(30)
+                    {
+                        thread::sleep(Duration::from_millis(1));
+                    }
+                    let gate = hf.gate.lock().unwrap();
+                    if gate.is_recording() {
+                        let pre: Vec<f32> = preroll.iter().copied().collect();
+                        hf.audio.start_recording_with(&pre);
+                    }
+                }
+                turn::Event::End => {
+                    if !owned {
+                        continue;
+                    }
+                    owned = false;
+                    let held_for = hf.recording_start.lock().unwrap().elapsed();
+                    if hf.gate.lock().unwrap().release(held_for) == hotkey::Action::Stop {
+                        vtt_log!("Hands-free: turn ended ({}ms)", held_for.as_millis());
+                        finish_recording(&hf.audio, &hf.work_tx, &hf.ui_tx, &hf.handoff);
+                    }
+                }
+            }
+        }
+    }
+    audio::set_listener(None);
 }
 
 // ─── Transcription worker ───────────────────────────────────────
@@ -1395,6 +1640,7 @@ const ONE_SHOT_FLAGS: &[&str] = &[
     "--doctor",
     "--file",
     "-f",
+    "--turns",
 ];
 
 /// What `systemctl --user show vtt.service` reports about the unit.
@@ -1720,6 +1966,32 @@ fn is_whisper_filler(trimmed: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn turns_report_lists_each_turn_with_its_times() {
+        let rate = 16_000;
+        let tone = |secs: f32, amp: f32| -> Vec<f32> {
+            (0..(rate as f32 * secs) as usize)
+                .map(|i| (i as f32 * 0.07).sin() * amp)
+                .collect()
+        };
+        let audio = [
+            tone(1.0, 0.001),
+            tone(2.0, 0.3),
+            tone(2.0, 0.001),
+            tone(1.0, 0.3),
+            tone(0.5, 0.001),
+        ]
+        .concat();
+        let report = turns_report(&audio, rate, 900);
+        assert_eq!(
+            report,
+            "pause 900 ms\n\
+             turn 1: 1.16s to 3.90s (2.74s)\n\
+             turn 2: 5.16s to 6.50s (still open at the end)\n\
+             2 turn(s)\n"
+        );
+    }
 
     #[test]
     fn finished_transcript_writes_money_as_figures_and_restores_accents() {

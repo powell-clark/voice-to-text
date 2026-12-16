@@ -73,6 +73,14 @@ pub struct Settings {
     /// transcriptions is skipped, since it would start the next prompt with
     /// an empty line.
     pub submit_after_typing: bool,
+    /// Hands-free: listen all the time, start a recording when speech starts
+    /// and send it when the speaker pauses, with no key held. The hotkey
+    /// still works alongside it. Off by default; `hands_free=1` turns it on.
+    pub hands_free: bool,
+    /// Hands-free: the pause, in milliseconds, that ends a turn. Shorter
+    /// sends sooner; longer lets you stop to think mid-sentence. Clamped to
+    /// `TURN_PAUSE_RANGE`.
+    pub turn_pause_ms: u32,
     /// If false, `vtt_log!` becomes a no-op (daily log file is not written
     /// or created). Set via the tray menu, persisted to settings.conf.
     pub logging_enabled: bool,
@@ -108,6 +116,11 @@ pub struct Settings {
     data_dir: PathBuf,
 }
 
+/// Hands-free: the pause that ends a turn unless settings.conf says otherwise.
+pub const DEFAULT_TURN_PAUSE_MS: u32 = 900;
+/// Hands-free: the shortest and longest pause settings.conf may set.
+pub const TURN_PAUSE_RANGE: std::ops::RangeInclusive<u32> = 300..=5000;
+
 impl Default for Settings {
     fn default() -> Self {
         Settings {
@@ -123,6 +136,8 @@ impl Default for Settings {
             append_newline: true,
             newline_type: NewlineType::ShiftReturn,
             submit_after_typing: false,
+            hands_free: false,
+            turn_pause_ms: DEFAULT_TURN_PAUSE_MS,
             logging_enabled: true,
             autostart_initialized: false,
             denoise: false,
@@ -189,6 +204,13 @@ impl Settings {
                         };
                     }
                     "submit" => settings.submit_after_typing = value == "1",
+                    "hands_free" => settings.hands_free = value == "1",
+                    "turn_pause_ms" => {
+                        if let Ok(ms) = value.parse::<u32>() {
+                            settings.turn_pause_ms =
+                                ms.clamp(*TURN_PAUSE_RANGE.start(), *TURN_PAUSE_RANGE.end());
+                        }
+                    }
                     "autostart_init" => settings.autostart_initialized = value == "1",
                     "denoise" => settings.denoise = value == "1",
                     "archive" => settings.archive_recordings = value == "1",
@@ -258,6 +280,15 @@ impl Settings {
             "submit={}\n",
             if self.submit_after_typing { 1 } else { 0 }
         ));
+        out.push_str(
+            "# hands_free=1 listens all the time and sends what you say when you pause for\n\
+             # turn_pause_ms milliseconds (300-5000). The hotkey still works alongside it.\n",
+        );
+        out.push_str(&format!(
+            "hands_free={}\n",
+            if self.hands_free { 1 } else { 0 }
+        ));
+        out.push_str(&format!("turn_pause_ms={}\n", self.turn_pause_ms));
         out.push_str(&format!(
             "autostart_init={}\n",
             if self.autostart_initialized { 1 } else { 0 }
@@ -388,6 +419,8 @@ mod tests {
             newline_type: NewlineType::PlainReturn,
             // Defaults off, so on is the value a round-trip has to prove.
             submit_after_typing: true,
+            hands_free: true,
+            turn_pause_ms: 1500,
             logging_enabled: false,
             autostart_initialized: true,
             denoise: false,
@@ -420,6 +453,8 @@ mod tests {
             loaded.submit_after_typing, original.submit_after_typing,
             "submit defaults off, so a saved 1 must survive"
         );
+        assert_eq!(loaded.hands_free, original.hands_free);
+        assert_eq!(loaded.turn_pause_ms, original.turn_pause_ms);
         assert_eq!(
             loaded.autostart_initialized, original.autostart_initialized,
             "autostart_init marker must survive a save/load round-trip"
@@ -669,6 +704,32 @@ mod tests {
         let older = Settings::load(dir.path());
         assert!(older.money_figures);
         assert!(older.accents);
+    }
+
+    #[test]
+    fn hands_free_is_off_by_default_and_its_pause_is_clamped() {
+        let dir = tempdir().unwrap();
+        let s = Settings::load(dir.path());
+        assert!(!s.hands_free);
+        assert_eq!(s.turn_pause_ms, DEFAULT_TURN_PAUSE_MS);
+
+        std::fs::write(
+            dir.path().join("settings.conf"),
+            "hands_free=1\nturn_pause_ms=50\n",
+        )
+        .unwrap();
+        let s = Settings::load(dir.path());
+        assert!(s.hands_free);
+        assert_eq!(s.turn_pause_ms, 300, "too short a pause is raised to 300");
+
+        std::fs::write(dir.path().join("settings.conf"), "turn_pause_ms=99999\n").unwrap();
+        assert_eq!(Settings::load(dir.path()).turn_pause_ms, 5000);
+
+        std::fs::write(dir.path().join("settings.conf"), "turn_pause_ms=soon\n").unwrap();
+        assert_eq!(
+            Settings::load(dir.path()).turn_pause_ms,
+            DEFAULT_TURN_PAUSE_MS
+        );
     }
 
     #[test]

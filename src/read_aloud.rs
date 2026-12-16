@@ -26,6 +26,16 @@ pub fn request_stop(home: &Path) -> bool {
     std::fs::write(dir.join(".stop"), b"").is_ok()
 }
 
+/// The file the tray app keeps while it is speaking.
+pub fn speaking_file(home: &Path) -> PathBuf {
+    home.join(".cache").join("tts").join("speaking")
+}
+
+/// True while the read-aloud app under `home` is speaking.
+pub fn is_speaking(home: &Path) -> bool {
+    speaking_file(home).exists()
+}
+
 /// [`request_stop`] for the current user's home folder.
 pub fn stop_speaking() {
     if let Some(home) = dirs::home_dir() {
@@ -52,6 +62,15 @@ mod tests {
         let home = tempfile::tempdir().unwrap();
         assert!(!request_stop(home.path()));
         assert!(!home.path().join(".cache").exists());
+    }
+
+    #[test]
+    fn speaking_follows_the_tray_apps_file() {
+        let home = tempfile::tempdir().unwrap();
+        assert!(!is_speaking(home.path()));
+        std::fs::create_dir_all(speaking_file(home.path()).parent().unwrap()).unwrap();
+        std::fs::write(speaking_file(home.path()), b"").unwrap();
+        assert!(is_speaking(home.path()));
     }
 
     #[test]

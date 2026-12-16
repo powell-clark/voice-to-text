@@ -21,6 +21,16 @@ versioning: [SemVer](https://semver.org/spec/v2.0.0.html).
   read-aloud tray app (the one that reads selected text with F9) is installed, pressing the record key stops anything it is reading, so the
   microphone never records a spoken reply. With its `claude-speak` hooks,
   that makes a spoken conversation with Claude Code.
+- **Hands-free mode: no key needed.** Turn on **Hands-free** (Settings →
+  Output, or `hands_free=1`) and voice-to-text listens all the time: start
+  speaking and it records, pause for 0.9 s and it types what you said
+  (`turn_pause_ms`, 300–5000, sets the pause). The hotkey keeps working
+  beside it. Talking over the read-aloud app stops it, but only for speech
+  clearly louder than the speakers, so Claude's own voice is not taken for
+  yours; headphones or an echo-cancelling microphone make this reliable.
+  Off by default.
+- **`vtt --turns <file>`** prints where hands-free would start and end each
+  turn in a recording, to check the pause length on your own speech.
 
 ## [2.6.0] — 2026-12-15
 

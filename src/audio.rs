@@ -3,6 +3,7 @@ use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{SampleRate, StreamConfig};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
+use std::sync::mpsc::SyncSender;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Instant;
 
@@ -526,6 +527,18 @@ impl Audio {
     /// Safe to call while a previous recording is still being transcribed
     /// (transcription works from its own segment, not the live buffer).
     pub fn start_recording(&self) {
+        self.start_recording_with(&[]);
+    }
+
+    /// The rate the open stream delivers samples at.
+    pub fn capture_rate(&self) -> u32 {
+        self.capture_rate.load(Ordering::SeqCst)
+    }
+
+    /// Begin a recording that starts with `preroll`: audio, at the capture
+    /// rate, from just before the recording opened. Hands-free uses it so the
+    /// first syllable, heard before the turn was recognised, is not lost.
+    pub fn start_recording_with(&self, preroll: &[f32]) {
         // Heal before recording: if the stream died since the last press
         // (device unplugged, session restarted), re-open now so this
         // recording captures instead of coming back empty.
@@ -541,8 +554,12 @@ impl Audio {
             cuts: 0,
             cut_samples: 0,
         });
-        lock(&self.buffer).clear();
-        self.captured.store(0, Ordering::SeqCst);
+        {
+            let mut buf = lock(&self.buffer);
+            buf.clear();
+            buf.extend_from_slice(preroll);
+        }
+        self.captured.store(preroll.len(), Ordering::SeqCst);
         *lock(&self.hold_start) = Some(Instant::now());
         self.recording.store(true, Ordering::SeqCst);
         crate::vtt_log!(
@@ -931,6 +948,7 @@ fn ingest(
     max: usize,
     data: &[f32],
 ) {
+    feed_listener(data);
     if !recording.load(Ordering::Relaxed) {
         return;
     }
@@ -938,6 +956,27 @@ fn ingest(
     let take = compute_append(buf.len(), data.len(), max);
     buf.extend_from_slice(&data[..take]);
     captured.fetch_add(take, Ordering::Relaxed);
+}
+
+/// Where the hands-free listener receives every captured buffer, recording or
+/// not. None while hands-free is off, so the capture callback does nothing
+/// extra.
+static LISTENER: Mutex<Option<SyncSender<Vec<f32>>>> = Mutex::new(None);
+
+/// Send every captured buffer (mono, at the capture rate) to `tx`, or stop
+/// sending with None. Buffers are dropped rather than waited for when the
+/// listener falls behind: the capture callback must never block on it.
+pub fn set_listener(tx: Option<SyncSender<Vec<f32>>>) {
+    *LISTENER.lock().unwrap_or_else(|p| p.into_inner()) = tx;
+}
+
+fn feed_listener(data: &[f32]) {
+    // try_lock: the audio thread never waits on the listener's setter.
+    if let Ok(guard) = LISTENER.try_lock() {
+        if let Some(tx) = guard.as_ref() {
+            let _ = tx.try_send(data.to_vec());
+        }
+    }
 }
 
 /// Average interleaved frames down to a single mono channel. `channels <= 1`

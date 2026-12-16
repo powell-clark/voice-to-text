@@ -641,6 +641,7 @@ struct SettingsForm {
     append_newline: bool,
     shift_return: bool,
     submit_after_typing: bool,
+    hands_free: bool,
     archive_recordings: bool,
     denoise: bool,
 }
@@ -674,6 +675,7 @@ impl SettingsForm {
             append_newline: settings.append_newline,
             shift_return: settings.newline_type == NewlineType::ShiftReturn,
             submit_after_typing: settings.submit_after_typing,
+            hands_free: settings.hands_free,
             archive_recordings: settings.archive_recordings,
             denoise: settings.denoise,
         }
@@ -706,6 +708,7 @@ impl SettingsForm {
             NewlineType::PlainReturn
         };
         settings.submit_after_typing = self.submit_after_typing;
+        settings.hands_free = self.hands_free;
         settings.archive_recordings = self.archive_recordings;
         settings.denoise = self.denoise;
     }
@@ -721,6 +724,7 @@ impl SettingsForm {
         self.append_newline = shipped.append_newline;
         self.shift_return = shipped.shift_return;
         self.submit_after_typing = shipped.submit_after_typing;
+        self.hands_free = shipped.hands_free;
         self.archive_recordings = shipped.archive_recordings;
         self.denoise = shipped.denoise;
     }
@@ -743,6 +747,7 @@ struct SettingsDialog {
     plain_radio: gtk::RadioButton,
     shift_radio: gtk::RadioButton,
     submit_toggle: gtk::CheckButton,
+    hands_free_toggle: gtk::CheckButton,
     archive_toggle: gtk::CheckButton,
     denoise_toggle: gtk::CheckButton,
     reset_btn: gtk::Button,
@@ -762,6 +767,7 @@ impl SettingsDialog {
             append_newline,
             shift_return,
             submit_after_typing,
+            hands_free,
             archive_recordings,
             denoise,
         } = form;
@@ -786,6 +792,7 @@ impl SettingsDialog {
             self.plain_radio.set_active(true);
         }
         self.submit_toggle.set_active(*submit_after_typing);
+        self.hands_free_toggle.set_active(*hands_free);
         self.archive_toggle.set_active(*archive_recordings);
         self.denoise_toggle.set_active(*denoise);
     }
@@ -805,6 +812,7 @@ impl SettingsDialog {
             append_newline: self.newline_toggle.is_active(),
             shift_return: self.shift_radio.is_active(),
             submit_after_typing: self.submit_toggle.is_active(),
+            hands_free: self.hands_free_toggle.is_active(),
             archive_recordings: self.archive_toggle.is_active(),
             denoise: self.denoise_toggle.is_active(),
         }
@@ -996,6 +1004,15 @@ fn build_settings_dialog(
         "Sends each dictation, so you can talk to a chat or a terminal prompt such as \
          Claude Code without touching the keyboard. The newline above is skipped while on.",
     );
+    let hands_free_toggle =
+        gtk::CheckButton::with_label("Hands-free: listen all the time, send when I pause");
+    output.pack_start(&hands_free_toggle, false, false, 0);
+    section_note(
+        &output,
+        "No key needed: speaking starts a recording and a pause sends it. The hotkey still \
+         works. Talking over the read-aloud app stops it. Use headphones or an \
+         echo-cancelling microphone so it does not hear the speakers.",
+    );
 
     // ── Audio and privacy: archive, rumble filter ──
     // Both were settings-file only before, and the file most people would
@@ -1051,6 +1068,7 @@ fn build_settings_dialog(
         plain_radio,
         shift_radio,
         submit_toggle,
+        hands_free_toggle,
         archive_toggle,
         denoise_toggle,
         reset_btn,
@@ -1587,6 +1605,7 @@ mod tests {
         s.append_newline = false;
         s.newline_type = NewlineType::PlainReturn;
         s.submit_after_typing = true;
+        s.hands_free = true;
         s.archive_recordings = true;
         s.denoise = true;
         // Not shown in the dialog; Save must leave them as they are.
@@ -1620,6 +1639,7 @@ mod tests {
         assert_eq!(loaded.append_newline, original.append_newline);
         assert_eq!(loaded.newline_type, original.newline_type);
         assert_eq!(loaded.submit_after_typing, original.submit_after_typing);
+        assert_eq!(loaded.hands_free, original.hands_free);
         assert_eq!(loaded.archive_recordings, original.archive_recordings);
         assert_eq!(loaded.denoise, original.denoise);
         // And the loaded file shows the same form the user saved.
@@ -1713,6 +1733,7 @@ mod tests {
         assert!(form.append_newline);
         assert!(form.shift_return);
         assert!(!form.submit_after_typing, "Reset turns sending off");
+        assert!(!form.hands_free, "Reset turns hands-free off");
         assert!(
             !form.archive_recordings,
             "Reset must not leave archiving on"
