@@ -32,6 +32,12 @@ versioning: [SemVer](https://semver.org/spec/v2.0.0.html).
 - **`vtt --turns <file>`** prints where hands-free would start and end each
   turn in a recording, to check the pause length on your own speech.
 
+### Changed
+- **No greyed Status row in the tray menu.** The icon shows ready, recording
+  and transcribing. On Linux, anything it cannot show, such as a model
+  downloading or a microphone that gave no sound, is written beside the icon.
+  On Windows and macOS, hover over the icon to read the status.
+
 ## [2.6.0] — 2026-12-15
 
 ### Added

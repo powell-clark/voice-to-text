@@ -41,18 +41,15 @@ impl Tray {
         // Create AppIndicator
         let mut indicator = AppIndicator::new("voice-to-text-linux", "audio-input-microphone");
         indicator.set_status(AppIndicatorStatus::Active);
-        indicator.set_title("VTT");
+        show_status(&mut indicator, "Starting...");
 
         let indicator = Rc::new(RefCell::new(indicator));
 
         // Build menu
         let mut menu = gtk::Menu::new();
 
-        // --- Status ---
-        let status_item = gtk::MenuItem::with_label("Status: Initializing...");
-        status_item.set_sensitive(false);
-        menu.append(&status_item);
-        menu.append(&gtk::SeparatorMenuItem::new());
+        // The rows are created here and appended together from
+        // TOP_LEVEL_ROWS below, which fixes their order.
 
         // --- Language ---
         let lang = settings.read().unwrap().selected_language.clone();
@@ -77,33 +74,27 @@ impl Tray {
         language_menu.append(&lang_en);
         language_menu.append(&lang_multi);
         language_item.set_submenu(Some(&language_menu));
-        menu.append(&language_item);
 
         // --- Model ---
         let model = settings.read().unwrap().selected_model.clone();
         let model_item = gtk::MenuItem::with_label(&format!("Model: {}", model));
         let model_menu = gtk::Menu::new();
         model_item.set_submenu(Some(&model_menu));
-        menu.append(&model_item);
 
-        // No Microphone or Hotkey rows (TASK-VTT206): the microphone row was
-        // information only, and the hotkey is changed from Settings.
+        // No Status, Microphone or Hotkey rows (TASK-VTT206): the first two
+        // were information only, and the hotkey is changed from Settings.
+        // Status shows on the icon and beside it (show_status).
 
         // --- Settings (TASK-VTT051: single consolidated dialog, replacing
         // hand-editing settings.conf; language and model stay also reachable
         // from their own tray items above) ---
         let prompt_item = gtk::MenuItem::with_label("Settings...");
-        menu.append(&prompt_item);
 
         // --- Copy last transcription (recovery net, FEAT-VTT038) ---
         let copy_last_item = gtk::MenuItem::with_label("Copy last transcription");
-        menu.append(&copy_last_item);
 
         // --- Re-transcribe last recording (recovery net, FEAT-VTT039) ---
         let retranscribe_item = gtk::MenuItem::with_label("Re-transcribe last recording");
-        menu.append(&retranscribe_item);
-
-        menu.append(&gtk::SeparatorMenuItem::new());
 
         // --- Logs submenu ---
         // Refilled in place by a poll below, not on a show signal: Ayatana
@@ -124,24 +115,32 @@ impl Tray {
         let shown_logs: RefCell<Vec<LogRow>> = RefCell::new(Vec::new());
         refresh_logs_menu(&logs_menu, &shown_logs);
         logs_item.set_submenu(Some(&logs_menu));
-        menu.append(&logs_item);
-
-        menu.append(&gtk::SeparatorMenuItem::new());
 
         // --- Update available (TASK-VTT095, hidden until a check finds one) ---
         let update_item = gtk::MenuItem::with_label("Update available");
         update_item.set_no_show_all(true);
         update_item.hide();
-        menu.append(&update_item);
 
         // --- About ---
         let about_item = gtk::MenuItem::with_label("About Voice to Text");
-        menu.append(&about_item);
-        menu.append(&gtk::SeparatorMenuItem::new());
 
         // --- Quit ---
         let quit_item = gtk::MenuItem::with_label("Quit");
-        menu.append(&quit_item);
+
+        for row in TOP_LEVEL_ROWS {
+            match row {
+                TopRow::Language => menu.append(&language_item),
+                TopRow::Model => menu.append(&model_item),
+                TopRow::Settings => menu.append(&prompt_item),
+                TopRow::CopyLast => menu.append(&copy_last_item),
+                TopRow::Retranscribe => menu.append(&retranscribe_item),
+                TopRow::Logs => menu.append(&logs_item),
+                TopRow::UpdateAvailable => menu.append(&update_item),
+                TopRow::About => menu.append(&about_item),
+                TopRow::Quit => menu.append(&quit_item),
+                TopRow::Separator => menu.append(&gtk::SeparatorMenuItem::new()),
+            }
+        }
 
         menu.show_all();
         indicator.borrow_mut().set_menu(&mut menu);
@@ -299,14 +298,13 @@ impl Tray {
         // --- Cross-thread UI update channel (mpsc, polled via glib timeout) ---
         let (ui_tx, ui_rx) = std::sync::mpsc::channel::<UiMessage>();
 
-        let status_item_clone = status_item.clone();
         let indicator_clone = indicator.clone();
         let update_item_clone = update_item.clone();
         glib::timeout_add_local(std::time::Duration::from_millis(50), move || {
             while let Ok(msg) = ui_rx.try_recv() {
                 match msg {
                     UiMessage::SetStatus(text) => {
-                        status_item_clone.set_label(&format!("Status: {}", text));
+                        show_status(&mut indicator_clone.borrow_mut(), &text);
                     }
                     UiMessage::SetIcon(icon) => {
                         let icon_name = match icon.as_str() {
@@ -336,6 +334,59 @@ impl Tray {
             ui_tx,
         ))
     }
+}
+
+// ─── Top-level rows and status ──────────────────────────────────
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum TopRow {
+    Language,
+    Model,
+    Settings,
+    CopyLast,
+    Retranscribe,
+    Logs,
+    /// Hidden until a check finds a newer release.
+    UpdateAvailable,
+    About,
+    Quit,
+    Separator,
+}
+
+/// The menu's top level, in order. Every row does something when clicked:
+/// status is shown by the icon instead (TASK-VTT206).
+const TOP_LEVEL_ROWS: [TopRow; 12] = [
+    TopRow::Language,
+    TopRow::Model,
+    TopRow::Settings,
+    TopRow::CopyLast,
+    TopRow::Retranscribe,
+    TopRow::Separator,
+    TopRow::Logs,
+    TopRow::Separator,
+    TopRow::UpdateAvailable,
+    TopRow::About,
+    TopRow::Separator,
+    TopRow::Quit,
+];
+
+/// Text to write beside the icon for a status, empty when the icon alone
+/// says it. Ready, recording and transcribing each have their own icon, so
+/// text appears only for what they cannot show: a model loading or
+/// downloading, hands-free listening, and anything that went wrong.
+fn panel_label(status: &str) -> &str {
+    match status {
+        "Ready" | "Recording..." | "Transcribing..." => "",
+        other => other,
+    }
+}
+
+/// Show a status without a menu row. GNOME draws the label beside the icon
+/// and has no tooltip; the title carries the full status for desktops that
+/// show it on hover instead.
+fn show_status(indicator: &mut AppIndicator, status: &str) {
+    indicator.set_label(panel_label(status), "");
+    indicator.set_title(&format!("Voice to Text: {}", status));
 }
 
 // ─── Model menu ─────────────────────────────────────────────────
@@ -1411,6 +1462,51 @@ mod tests {
     }
 
     #[test]
+    fn top_level_menu_holds_only_actions_in_a_fixed_order() {
+        let rows: Vec<TopRow> = TOP_LEVEL_ROWS
+            .into_iter()
+            .filter(|r| *r != TopRow::Separator)
+            .collect();
+        assert_eq!(
+            rows,
+            [
+                TopRow::Language,
+                TopRow::Model,
+                TopRow::Settings,
+                TopRow::CopyLast,
+                TopRow::Retranscribe,
+                TopRow::Logs,
+                TopRow::UpdateAvailable,
+                TopRow::About,
+                TopRow::Quit,
+            ]
+        );
+        assert!(rows.len() <= 10, "the menu must read at a glance");
+    }
+
+    #[test]
+    fn panel_label_is_empty_when_the_icon_says_it() {
+        for status in ["Ready", "Recording...", "Transcribing..."] {
+            assert_eq!(panel_label(status), "", "{status}");
+        }
+    }
+
+    #[test]
+    fn panel_label_shows_progress_and_failures() {
+        for status in [
+            "Downloading small.en... 42%",
+            "Loading small.en...",
+            "Model download failed",
+            "Model load failed",
+            "No model — select one in the menu",
+            "No audio — check microphone",
+            "Worker died — restart required",
+        ] {
+            assert_eq!(panel_label(status), status);
+        }
+    }
+
+    #[test]
     fn logs_menu_rows_label_newest_first_with_paths() {
         let dir = Path::new("/logs");
         let rows = logs_menu_rows(
@@ -1784,6 +1880,51 @@ mod tests {
             }
             std::thread::sleep(std::time::Duration::from_millis(10));
         }
+    }
+
+    /// Reads back what the panel is sent. Shows a second icon for a moment,
+    /// and needs a desktop that hosts indicators (GNOME with AppIndicator):
+    /// `cargo test -- --ignored indicator_exports_status_label`
+    #[test]
+    #[ignore = "needs a desktop that hosts indicators"]
+    fn indicator_exports_status_label_to_the_panel() {
+        gtk::init().expect("a display");
+        let mut indicator = AppIndicator::new("vtt-status-test", "audio-input-microphone");
+        indicator.set_status(AppIndicatorStatus::Active);
+        let mut menu = gtk::Menu::new();
+        menu.append(&gtk::MenuItem::with_label("Test"));
+        menu.show_all();
+        indicator.set_menu(&mut menu);
+
+        let bus = gtk::gio::bus_get_sync(gtk::gio::BusType::Session, gtk::gio::Cancellable::NONE)
+            .expect("a session bus");
+        let name = bus.unique_name().expect("a bus name").to_string();
+        let panel_property = |property: &str| {
+            // Another process asks, while this one keeps answering.
+            let child = std::process::Command::new("gdbus")
+                .args(["call", "--session", "--dest", &name])
+                .args([
+                    "--object-path",
+                    "/org/ayatana/NotificationItem/vtt_status_test",
+                ])
+                .args(["--method", "org.freedesktop.DBus.Properties.Get"])
+                .args(["org.kde.StatusNotifierItem", property])
+                .stdout(std::process::Stdio::piped())
+                .spawn()
+                .expect("gdbus");
+            pump_gtk(500);
+            String::from_utf8(child.wait_with_output().unwrap().stdout).unwrap()
+        };
+
+        show_status(&mut indicator, "Model download failed");
+        pump_gtk(1000);
+        hold_for_screenshot("status label");
+        assert!(panel_property("XAyatanaLabel").contains("'Model download failed'"));
+        assert!(panel_property("Title").contains("Voice to Text: Model download failed"));
+
+        show_status(&mut indicator, "Ready");
+        pump_gtk(500);
+        assert_eq!(panel_property("XAyatanaLabel").trim(), "(<''>,)");
     }
 
     /// Hold the window on screen for an outside screenshot when asked.

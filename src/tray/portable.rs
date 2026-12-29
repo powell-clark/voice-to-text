@@ -40,7 +40,6 @@ const LOGS_REFRESH_INTERVAL: std::time::Duration = std::time::Duration::from_sec
 const LOGS_MENU_FIXED_ROWS: usize = 2;
 
 struct MenuIds {
-    status: MenuItem,
     quit: MenuItem,
     about: MenuItem,
     logging: MenuItem,
@@ -54,7 +53,7 @@ struct MenuIds {
     /// no visibility toggle (unlike GTK's hide()/show() used on Linux);
     /// UiMessage::UpdateAvailable re-labels it and enables it for a click.
     /// NOT independently verified on Windows/macOS — written by analogy to
-    /// the `status` item (same MenuItem type, same `.set_text()` update
+    /// the `logging` item (same MenuItem type, same `.set_text()` update
     /// pattern), but this module only compiles on those two targets,
     /// neither of which this dev machine can build for.
     update: MenuItem,
@@ -100,9 +99,8 @@ impl Tray {
         // Build menu
         let menu = Menu::new();
 
-        let status = MenuItem::new("Status: Initializing...", false, None);
-        menu.append(&status)?;
-        menu.append(&PredefinedMenuItem::separator())?;
+        // No Status row (TASK-VTT206): the icon colour and the hover tooltip
+        // show it.
 
         // Language
         let lang_en =
@@ -199,12 +197,11 @@ impl Tray {
         let icon = create_icon(0, 180, 0);
         let tray_icon = TrayIconBuilder::new()
             .with_menu(Box::new(menu))
-            .with_tooltip("Voice to Text")
+            .with_tooltip("Voice to Text — Starting...")
             .with_icon(icon)
             .build()?;
 
         let ids = MenuIds {
-            status,
             quit,
             about,
             logging,
@@ -408,9 +405,6 @@ impl Tray {
         while let Ok(msg) = self.ui_rx.try_recv() {
             match msg {
                 UiMessage::SetStatus(text) => {
-                    // Update the menu's Status line (previously frozen at
-                    // "Initializing...") and the hover tooltip.
-                    self.ids.status.set_text(format!("Status: {text}"));
                     let _ = self
                         .tray_icon
                         .set_tooltip(Some(format!("Voice to Text — {text}")));
