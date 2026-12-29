@@ -85,7 +85,7 @@ jobs:
 
       - name: Attempt fix and open draft PR
         id: solve
-        uses: anthropics/claude-code-action@v1
+        uses: anthropics/claude-code-action@a1c1ca95b1c7d4bc259239f197fef687e3c00ebf # v1.0.298 plus main to 24 Dec 2026, for Claude Code 2.1.358
         env:
           ISSUE_NUMBER: ${{ github.event.issue.number || inputs.issue_number }}
         with:

@@ -48,7 +48,7 @@ jobs:
 
       - name: Find issues this PR may fix
         id: find-issues
-        uses: anthropics/claude-code-action@v1
+        uses: anthropics/claude-code-action@a1c1ca95b1c7d4bc259239f197fef687e3c00ebf # v1.0.298 plus main to 24 Dec 2026, for Claude Code 2.1.358
         env:
           PR_NUMBER: ${{ github.event.pull_request.number || inputs.pr_number }}
         with:
@@ -78,7 +78,7 @@ jobs:
         # always() keeps this step running after a find-issues failure; the
         # refusal outcome is checked explicitly because always() ignores it.
         if: always() && steps.refuse-fork.outcome != 'failure'
-        uses: anthropics/claude-code-action@v1
+        uses: anthropics/claude-code-action@a1c1ca95b1c7d4bc259239f197fef687e3c00ebf # v1.0.298 plus main to 24 Dec 2026, for Claude Code 2.1.358
         env:
           PR_NUMBER: ${{ github.event.pull_request.number || inputs.pr_number }}
         with:
