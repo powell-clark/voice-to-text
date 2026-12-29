@@ -183,6 +183,20 @@ jobs:
       - name: cargo build --all-targets
         run: cargo build --all-targets
 
+      # The one Windows-only code path a build cannot vouch for: it writes the
+      # runner's real HKCU Run key and reads it back with reg.exe. It runs here
+      # and not in the x64 job because this build needs no Vulkan loader to
+      # start; the registry code is the same. The "1 passed" check keeps a
+      # renamed test from passing by matching nothing.
+      - name: Start at login writes the registry value Windows reads
+        shell: pwsh
+        run: |
+          cargo test --bin vtt -- --ignored --exact --nocapture `
+            autostart::tests::start_at_login_round_trips_through_the_real_run_key `
+            | Tee-Object -FilePath "$env:RUNNER_TEMP\autostart.log"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if (-not (Select-String -Quiet "1 passed" "$env:RUNNER_TEMP\autostart.log")) { exit 1 }
+
   build-macos:
     name: build (macos-latest, arm64, Metal whisper)
     # macOS compile gate — free on public repos (GitHub-hosted runner).

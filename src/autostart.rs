@@ -167,3 +167,51 @@ pub fn toggle() -> anyhow::Result<bool> {
 
 /// True on platforms where the toggle actually persists (Windows today).
 pub const SUPPORTED: bool = cfg!(target_os = "windows");
+
+#[cfg(all(test, target_os = "windows"))]
+mod tests {
+    use super::*;
+
+    /// The login item as `reg query` prints it, or `None` when there is none.
+    fn reg_query() -> Option<String> {
+        let out = std::process::Command::new("reg")
+            .args([
+                "query",
+                r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run",
+                "/v",
+                "VoiceToText",
+            ])
+            .output()
+            .expect("reg.exe runs");
+        String::from_utf8_lossy(&out.stdout)
+            .lines()
+            .map(str::trim)
+            .find(|line| line.starts_with("VoiceToText"))
+            .map(str::to_owned)
+    }
+
+    /// Reads the value back through Windows' own tool, so a missing NUL, a
+    /// wrong byte count or a wrong type shows up as a different line.
+    #[test]
+    #[ignore = "changes this user's real login item; CI runs it on Windows"]
+    fn start_at_login_round_trips_through_the_real_run_key() {
+        let exe = std::env::current_exe().unwrap();
+        let on = format!("VoiceToText    REG_SZ    \"{}\"", exe.display());
+
+        imp::disable().unwrap();
+        assert_eq!(reg_query(), None);
+        assert!(!is_enabled());
+
+        assert!(toggle().unwrap(), "toggle turns it on");
+        println!("on:  {:?}", reg_query());
+        assert_eq!(reg_query().as_deref(), Some(on.as_str()));
+        assert!(is_enabled());
+
+        assert!(!toggle().unwrap(), "toggle turns it off");
+        println!("off: {:?}", reg_query());
+        assert_eq!(reg_query(), None);
+        assert!(!is_enabled());
+
+        imp::disable().expect("turning it off twice is not an error");
+    }
+}
