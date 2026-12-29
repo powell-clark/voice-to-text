@@ -163,7 +163,11 @@ fn main() -> anyhow::Result<()> {
     #[cfg(target_os = "linux")]
     if hand_off_to_unit(
         &args,
-        std::env::var("INVOCATION_ID").ok().as_deref(),
+        started_by_systemd(
+            std::env::var("INVOCATION_ID").ok().as_deref(),
+            std::env::var("SYSTEMD_EXEC_PID").ok().as_deref(),
+            std::process::id(),
+        ),
         probe_vtt_unit,
     ) {
         let started = std::process::Command::new("systemctl")
@@ -1657,23 +1661,40 @@ enum UnitState {
     Unknown,
 }
 
+/// Pure: did systemd start this very process, as the unit's `ExecStart`?
+///
+/// `INVOCATION_ID` alone cannot say. GNOME Shell is a systemd user unit, so
+/// every app opened from the app grid inherits its `INVOCATION_ID`, and a
+/// launcher click looked like the unit's own start. `SYSTEMD_EXEC_PID` holds
+/// the PID systemd started; an inherited one names another process
+/// (systemd.exec(5)). systemd before 248 does not set it, and there
+/// `INVOCATION_ID` alone still decides, so the hand-off can never loop.
+#[cfg(target_os = "linux")]
+fn started_by_systemd(invocation_id: Option<&str>, exec_pid: Option<&str>, own_pid: u32) -> bool {
+    if invocation_id.is_none_or(str::is_empty) {
+        return false;
+    }
+    match exec_pid.filter(|pid| !pid.is_empty()) {
+        Some(pid) => pid.parse() == Ok(own_pid),
+        None => true,
+    }
+}
+
 /// Pure: should this start hand off to the vtt systemd unit and exit?
 ///
 /// Only a plain tray start outside systemd hands off, and only when the unit
-/// is installed and stopped. The unit's own start has `INVOCATION_ID` set and
+/// is installed and stopped. The unit's own start (`started_by_systemd`)
 /// never hands off — `probe` is not even called — so the hand-off cannot loop.
-/// `--foreground` and the one-shot flags never hand off either. An empty
-/// `INVOCATION_ID` counts as unset, as in `tray::quit`.
+/// `--foreground` and the one-shot flags never hand off either.
 #[cfg(target_os = "linux")]
 fn hand_off_to_unit(
     args: &[String],
-    invocation_id: Option<&str>,
+    started_by_systemd: bool,
     probe: impl FnOnce() -> UnitState,
 ) -> bool {
-    let under_systemd = invocation_id.is_some_and(|id| !id.is_empty());
     let foreground = args.iter().any(|a| a == "--foreground");
     let one_shot = args.iter().any(|a| ONE_SHOT_FLAGS.contains(&a.as_str()));
-    if under_systemd || foreground || one_shot {
+    if started_by_systemd || foreground || one_shot {
         return false;
     }
     probe() == UnitState::Stopped
@@ -2467,42 +2488,68 @@ mod hand_off_tests {
 
     #[test]
     fn launcher_start_hands_off_when_unit_is_stopped() {
-        assert!(hand_off_to_unit(&args(&["/usr/bin/vtt"]), None, || {
+        assert!(hand_off_to_unit(&args(&["/usr/bin/vtt"]), false, || {
             UnitState::Stopped
         }));
     }
 
+    const ID: Option<&str> = Some("b0f24d1a2a6c4f5f9d4b7a1c3e5f7a9b");
+
     #[test]
-    fn empty_invocation_id_counts_as_outside_systemd() {
-        assert!(hand_off_to_unit(&args(&["vtt"]), Some(""), || {
-            UnitState::Stopped
-        }));
+    fn no_invocation_id_means_not_started_by_systemd() {
+        assert!(!started_by_systemd(None, None, 4242));
+        assert!(!started_by_systemd(Some(""), None, 4242));
+        // Never set without INVOCATION_ID by systemd itself; not enough alone.
+        assert!(!started_by_systemd(None, Some("4242"), 4242));
+    }
+
+    #[test]
+    fn the_process_systemd_started_is_recognised() {
+        assert!(started_by_systemd(ID, Some("4242"), 4242));
+    }
+
+    #[test]
+    fn an_app_opened_from_a_systemd_run_desktop_is_not_started_by_systemd() {
+        // GNOME Shell is itself a systemd user unit, so every app opened from
+        // the app grid inherits its INVOCATION_ID and SYSTEMD_EXEC_PID.
+        assert!(!started_by_systemd(ID, Some("1700"), 4242));
+    }
+
+    #[test]
+    fn an_unreadable_exec_pid_is_not_this_process() {
+        assert!(!started_by_systemd(ID, Some("not a pid"), 4242));
+    }
+
+    #[test]
+    fn systemd_before_248_sets_no_exec_pid_and_still_counts() {
+        assert!(started_by_systemd(ID, None, 4242));
+        assert!(started_by_systemd(ID, Some(""), 4242));
     }
 
     #[test]
     fn unit_own_start_never_hands_off_or_probes() {
-        // The unit's ExecStart runs with INVOCATION_ID set; handing off from
-        // there would start the unit from inside itself and loop.
+        // Handing off from the unit's own ExecStart would start the unit from
+        // inside itself and loop.
         assert!(!hand_off_to_unit(
             &args(&["/usr/bin/vtt"]),
-            Some("b0f24d1a2a6c4f5f9d4b7a1c3e5f7a9b"),
+            true,
             must_not_probe,
         ));
     }
 
     #[test]
     fn running_unit_leaves_the_single_instance_message() {
-        assert!(!hand_off_to_unit(&args(&["vtt"]), None, || {
+        assert!(!hand_off_to_unit(&args(&["vtt"]), false, || {
             UnitState::Running
         }));
     }
 
     #[test]
     fn missing_unit_runs_in_the_foreground() {
-        assert!(!hand_off_to_unit(&args(&["vtt"]), None, || {
+        assert!(!hand_off_to_unit(&args(&["vtt"]), false, || {
             UnitState::Absent
         }));
-        assert!(!hand_off_to_unit(&args(&["vtt"]), None, || {
+        assert!(!hand_off_to_unit(&args(&["vtt"]), false, || {
             UnitState::Unknown
         }));
     }
@@ -2511,7 +2558,7 @@ mod hand_off_tests {
     fn foreground_flag_never_hands_off_or_probes() {
         assert!(!hand_off_to_unit(
             &args(&["vtt", "--foreground"]),
-            None,
+            false,
             must_not_probe,
         ));
     }
@@ -2520,13 +2567,13 @@ mod hand_off_tests {
     fn one_shot_modes_never_hand_off_or_probe() {
         for flag in ["--version", "-V", "--help", "-h", "--doctor"] {
             assert!(
-                !hand_off_to_unit(&args(&["vtt", flag]), None, must_not_probe),
+                !hand_off_to_unit(&args(&["vtt", flag]), false, must_not_probe),
                 "{flag} must not hand off"
             );
         }
         for flag in ["--file", "-f"] {
             assert!(
-                !hand_off_to_unit(&args(&["vtt", flag, "clip.wav"]), None, must_not_probe),
+                !hand_off_to_unit(&args(&["vtt", flag, "clip.wav"]), false, must_not_probe),
                 "{flag} must not hand off"
             );
         }

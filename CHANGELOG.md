@@ -38,6 +38,13 @@ versioning: [SemVer](https://semver.org/spec/v2.0.0.html).
   downloading or a microphone that gave no sound, is written beside the icon.
   On Windows and macOS, hover over the icon to read the status.
 
+### Fixed
+- **Voice to Text in the app grid now restarts the service after a tray
+  Quit on GNOME.** 2.6.0 announced this, but on a desktop that systemd
+  itself starts, as Ubuntu's is, the launcher mistook itself for the service
+  and ran a separate copy with no automatic restart. `vtt --foreground`
+  still runs the app in the terminal.
+
 ## [2.6.0] — 2026-12-15
 
 ### Added
